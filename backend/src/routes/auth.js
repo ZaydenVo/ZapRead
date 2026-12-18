@@ -43,23 +43,25 @@ export function createAuthRouter(db) {
         throw new AppError(400, 'Password must be at least 6 characters');
       }
 
-      const existingUser = db
-        .prepare('SELECT id FROM users WHERE username = ? OR email = ?')
-        .get(username, email);
-      if (existingUser) {
+      const existingUserResult = await db.execute({
+        sql: 'SELECT id FROM users WHERE username = ? OR email = ?',
+        args: [username, email]
+      });
+      if (existingUserResult.rows.length > 0) {
         throw new AppError(409, 'Username or email already exists');
       }
 
       const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
-      const result = db
-        .prepare(
-          "INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, 'user')"
-        )
-        .run(username, email, passwordHash);
+      const result = await db.execute({
+        sql: "INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, 'user')",
+        args: [username, email, passwordHash]
+      });
 
-      const user = db
-        .prepare('SELECT id, username, email, role, created_at FROM users WHERE id = ?')
-        .get(result.lastInsertRowid);
+      const userResult = await db.execute({
+        sql: 'SELECT id, username, email, role, created_at FROM users WHERE id = ?',
+        args: [Number(result.lastInsertRowid)]
+      });
+      const user = userResult.rows[0];
 
       const token = signUserToken(user);
       return res.status(201).json({ token, user: sanitizeUser(user) });
@@ -78,9 +80,11 @@ export function createAuthRouter(db) {
         throw new AppError(400, 'Credentials are required');
       }
 
-      const user = db
-        .prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR username = ?')
-        .get(identifier, identifier);
+      const userResult = await db.execute({
+        sql: 'SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR username = ?',
+        args: [identifier, identifier]
+      });
+      const user = userResult.rows[0];
 
       if (!user) {
         throw new AppError(401, 'Invalid credentials');

@@ -5,24 +5,38 @@ import { slugify } from '../utils/slugify.js';
 
 const VALID_STATUSES = new Set(['ongoing', 'completed', 'hiatus']);
 
-export function findStoryByIdentifier(db, idOrSlug) {
+export async function findStoryByIdentifier(db, idOrSlug) {
   if (/^\d+$/.test(String(idOrSlug))) {
-    return db.prepare('SELECT * FROM stories WHERE id = ?').get(Number(idOrSlug));
+    const result = await db.execute({
+      sql: 'SELECT * FROM stories WHERE id = ?',
+      args: [Number(idOrSlug)]
+    });
+    return result.rows[0] || null;
   }
-  return db.prepare('SELECT * FROM stories WHERE slug = ?').get(String(idOrSlug));
+  const result = await db.execute({
+    sql: 'SELECT * FROM stories WHERE slug = ?',
+    args: [String(idOrSlug)]
+  });
+  return result.rows[0] || null;
 }
 
-function generateUniqueSlug(db, baseTitle, excludeStoryId = null) {
+async function generateUniqueSlug(db, baseTitle, excludeStoryId = null) {
   const baseSlug = slugify(baseTitle) || 'story';
   let candidate = baseSlug;
   let suffix = 1;
 
   while (true) {
-    const existing = excludeStoryId
-      ? db.prepare('SELECT id FROM stories WHERE slug = ? AND id != ?').get(candidate, excludeStoryId)
-      : db.prepare('SELECT id FROM stories WHERE slug = ?').get(candidate);
+    const existingResult = excludeStoryId
+      ? await db.execute({
+          sql: 'SELECT id FROM stories WHERE slug = ? AND id != ?',
+          args: [candidate, excludeStoryId]
+        })
+      : await db.execute({
+          sql: 'SELECT id FROM stories WHERE slug = ?',
+          args: [candidate]
+        });
 
-    if (!existing) {
+    if (existingResult.rows.length === 0) {
       return candidate;
     }
     suffix += 1;
@@ -30,43 +44,46 @@ function generateUniqueSlug(db, baseTitle, excludeStoryId = null) {
   }
 }
 
-export function getChapterNavigation(db, storyId, chapterNumber) {
-  const prevChapter = db
-    .prepare(
-      `SELECT id, chapter_number, title
-       FROM chapters
-       WHERE story_id = ? AND chapter_number < ?
-       ORDER BY chapter_number DESC
-       LIMIT 1`
-    )
-    .get(storyId, chapterNumber);
-
-  const nextChapter = db
-    .prepare(
-      `SELECT id, chapter_number, title
-       FROM chapters
-       WHERE story_id = ? AND chapter_number > ?
-       ORDER BY chapter_number ASC
-       LIMIT 1`
-    )
-    .get(storyId, chapterNumber);
+export async function getChapterNavigation(db, storyId, chapterNumber) {
+  const [prevResult, nextResult] = await Promise.all([
+    db.execute({
+      sql: `SELECT id, chapter_number, title
+            FROM chapters
+            WHERE story_id = ? AND chapter_number < ?
+            ORDER BY chapter_number DESC
+            LIMIT 1`,
+      args: [storyId, chapterNumber]
+    }),
+    db.execute({
+      sql: `SELECT id, chapter_number, title
+            FROM chapters
+            WHERE story_id = ? AND chapter_number > ?
+            ORDER BY chapter_number ASC
+            LIMIT 1`,
+      args: [storyId, chapterNumber]
+    })
+  ]);
 
   return {
-    prevChapter: prevChapter || null,
-    nextChapter: nextChapter || null
+    prevChapter: prevResult.rows[0] || null,
+    nextChapter: nextResult.rows[0] || null
   };
 }
 
-export function recordChapterRead(db, user, storyId, chapterId) {
-  db.prepare('UPDATE stories SET views = views + 1 WHERE id = ?').run(storyId);
+export async function recordChapterRead(db, user, storyId, chapterId) {
+  await db.execute({
+    sql: 'UPDATE stories SET views = views + 1 WHERE id = ?',
+    args: [storyId]
+  });
 
   if (user) {
-    db.prepare(
-      `INSERT INTO reading_history (user_id, story_id, chapter_id, updated_at)
-       VALUES (?, ?, ?, datetime('now'))
-       ON CONFLICT(user_id, story_id)
-       DO UPDATE SET chapter_id = excluded.chapter_id, updated_at = datetime('now')`
-    ).run(user.id, storyId, chapterId);
+    await db.execute({
+      sql: `INSERT INTO reading_history (user_id, story_id, chapter_id, updated_at)
+            VALUES (?, ?, ?, datetime('now'))
+            ON CONFLICT(user_id, story_id)
+            DO UPDATE SET chapter_id = excluded.chapter_id, updated_at = datetime('now')`,
+      args: [user.id, storyId, chapterId]
+    });
   }
 }
 
@@ -75,84 +92,64 @@ export function createStoriesRouter(db) {
   const requireAuth = authenticate(db);
   const optionalAuth = optionalAuthenticate(db);
 
-  router.get('/', (req, res) => {
-    const search = typeof req.query.search === 'string'
-      ? req.query.search.trim()
-      : typeof req.query.q === 'string'
-        ? req.query.q.trim()
-        : '';
-    const genre = typeof req.query.genre === 'string' ? req.query.genre.trim() : '';
-    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
-
-    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
-    const offset = (page - 1) * limit;
-
-    const conditions = [];
-    const params = [];
-
-    if (search) {
-      conditions.push('LOWER(s.title) LIKE LOWER(?)');
-      params.push(`%${search}%`);
-    }
-    if (genre) {
-      conditions.push('LOWER(s.genre) = LOWER(?)');
-      params.push(genre);
-    }
-    if (status) {
-      conditions.push('s.status = ?');
-      params.push(status);
-    }
-
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    const totalRow = db
-      .prepare(`SELECT COUNT(*) AS total FROM stories s ${whereClause}`)
-      .get(...params);
-
-    const stories = db
-      .prepare(
-        `SELECT s.*, COUNT(c.id) AS chapter_count
-         FROM stories s
-         LEFT JOIN chapters c ON c.story_id = s.id
-         ${whereClause}
-         GROUP BY s.id
-         ORDER BY s.updated_at DESC, s.id DESC
-         LIMIT ? OFFSET ?`
-      )
-      .all(...params, limit, offset);
-
-    res.json({
-      data: stories,
-      pagination: {
-        page,
-        limit,
-        total: totalRow.total,
-        totalPages: Math.ceil(totalRow.total / limit) || 1
-      }
-    });
-  });
-
-  router.get('/:idOrSlug', (req, res, next) => {
+  router.get('/', async (req, res, next) => {
     try {
-      const story = findStoryByIdentifier(db, req.params.idOrSlug);
-      if (!story) {
-        throw new AppError(404, 'Story not found');
+      const search = typeof req.query.search === 'string'
+        ? req.query.search.trim()
+        : typeof req.query.q === 'string'
+          ? req.query.q.trim()
+          : '';
+      const genre = typeof req.query.genre === 'string' ? req.query.genre.trim() : '';
+      const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+
+      const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+      const offset = (page - 1) * limit;
+
+      const conditions = [];
+      const params = [];
+
+      if (search) {
+        conditions.push('LOWER(s.title) LIKE LOWER(?)');
+        params.push(`%${search}%`);
+      }
+      if (genre) {
+        conditions.push('LOWER(s.genre) = LOWER(?)');
+        params.push(genre);
+      }
+      if (status) {
+        conditions.push('s.status = ?');
+        params.push(status);
       }
 
-      const chapters = db
-        .prepare(
-          `SELECT id, story_id, chapter_number, title, created_at
-           FROM chapters
-           WHERE story_id = ?
-           ORDER BY chapter_number ASC`
-        )
-        .all(story.id);
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+      const [totalResult, storiesResult] = await Promise.all([
+        db.execute({
+          sql: `SELECT COUNT(*) AS total FROM stories s ${whereClause}`,
+          args: params
+        }),
+        db.execute({
+          sql: `SELECT s.*, COUNT(c.id) AS chapter_count
+                FROM stories s
+                LEFT JOIN chapters c ON c.story_id = s.id
+                ${whereClause}
+                GROUP BY s.id
+                ORDER BY s.updated_at DESC, s.id DESC
+                LIMIT ? OFFSET ?`,
+          args: [...params, limit, offset]
+        })
+      ]);
+
+      const total = Number(totalResult.rows[0].total);
 
       return res.json({
-        story: {
-          ...story,
-          chapters
+        data: storiesResult.rows,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit) || 1
         }
       });
     } catch (error) {
@@ -160,9 +157,35 @@ export function createStoriesRouter(db) {
     }
   });
 
-  router.get('/:idOrSlug/chapters/:chapterNumber', optionalAuth, (req, res, next) => {
+  router.get('/:idOrSlug', async (req, res, next) => {
     try {
-      const story = findStoryByIdentifier(db, req.params.idOrSlug);
+      const story = await findStoryByIdentifier(db, req.params.idOrSlug);
+      if (!story) {
+        throw new AppError(404, 'Story not found');
+      }
+
+      const chaptersResult = await db.execute({
+        sql: `SELECT id, story_id, chapter_number, title, created_at
+              FROM chapters
+              WHERE story_id = ?
+              ORDER BY chapter_number ASC`,
+        args: [story.id]
+      });
+
+      return res.json({
+        story: {
+          ...story,
+          chapters: chaptersResult.rows
+        }
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get('/:idOrSlug/chapters/:chapterNumber', optionalAuth, async (req, res, next) => {
+    try {
+      const story = await findStoryByIdentifier(db, req.params.idOrSlug);
       if (!story) {
         throw new AppError(404, 'Story not found');
       }
@@ -172,15 +195,21 @@ export function createStoriesRouter(db) {
         throw new AppError(400, 'Invalid chapter number');
       }
 
-      const chapter = db
-        .prepare('SELECT * FROM chapters WHERE story_id = ? AND chapter_number = ?')
-        .get(story.id, chapterNumber);
+      const chapterResult = await db.execute({
+        sql: 'SELECT * FROM chapters WHERE story_id = ? AND chapter_number = ?',
+        args: [story.id, chapterNumber]
+      });
+      const chapter = chapterResult.rows[0];
       if (!chapter) {
         throw new AppError(404, 'Chapter not found');
       }
 
-      recordChapterRead(db, req.user, story.id, chapter.id);
-      const { prevChapter, nextChapter } = getChapterNavigation(db, story.id, chapter.chapter_number);
+      await recordChapterRead(db, req.user, story.id, chapter.id);
+      const { prevChapter, nextChapter } = await getChapterNavigation(
+        db,
+        story.id,
+        chapter.chapter_number
+      );
 
       return res.json({
         story: {
@@ -198,7 +227,7 @@ export function createStoriesRouter(db) {
     }
   });
 
-  router.post('/', requireAuth, requireAdmin, (req, res, next) => {
+  router.post('/', requireAuth, requireAdmin, async (req, res, next) => {
     try {
       const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
       const author = typeof req.body.author === 'string' ? req.body.author.trim() : '';
@@ -215,31 +244,34 @@ export function createStoriesRouter(db) {
         throw new AppError(400, 'Status must be ongoing, completed, or hiatus');
       }
 
-      const slug = customSlug ? slugify(customSlug) : generateUniqueSlug(db, title);
+      const slug = customSlug ? slugify(customSlug) : await generateUniqueSlug(db, title);
       if (!slug) {
         throw new AppError(400, 'Valid slug could not be generated');
       }
 
-      const result = db
-        .prepare(
-          `INSERT INTO stories (title, slug, author, description, cover_url, status, genre)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(title, slug, author, description, coverUrl, status, genre);
+      const result = await db.execute({
+        sql: `INSERT INTO stories (title, slug, author, description, cover_url, status, genre)
+              VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: [title, slug, author, description, coverUrl, status, genre]
+      });
 
-      const story = db.prepare('SELECT * FROM stories WHERE id = ?').get(result.lastInsertRowid);
-      return res.status(201).json({ story });
+      const storyResult = await db.execute({
+        sql: 'SELECT * FROM stories WHERE id = ?',
+        args: [Number(result.lastInsertRowid)]
+      });
+      return res.status(201).json({ story: storyResult.rows[0] });
     } catch (error) {
       return next(error);
     }
   });
 
-  router.put('/:id', requireAuth, requireAdmin, (req, res, next) => {
+  router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     try {
       const storyId = Number.parseInt(req.params.id, 10);
-      const existing = Number.isInteger(storyId)
-        ? db.prepare('SELECT * FROM stories WHERE id = ?').get(storyId)
+      const existingResult = Number.isInteger(storyId)
+        ? await db.execute({ sql: 'SELECT * FROM stories WHERE id = ?', args: [storyId] })
         : null;
+      const existing = existingResult?.rows[0] || null;
 
       if (!existing) {
         throw new AppError(404, 'Story not found');
@@ -260,7 +292,7 @@ export function createStoriesRouter(db) {
       if (req.body.slug !== undefined) {
         slug = slugify(req.body.slug);
       } else if (req.body.title !== undefined && title !== existing.title) {
-        slug = generateUniqueSlug(db, title, existing.id);
+        slug = await generateUniqueSlug(db, title, existing.id);
       }
 
       if (!title || !author || !slug) {
@@ -270,28 +302,32 @@ export function createStoriesRouter(db) {
         throw new AppError(400, 'Status must be ongoing, completed, or hiatus');
       }
 
-      db.prepare(
-        `UPDATE stories
-         SET title = ?, slug = ?, author = ?, description = ?, cover_url = ?,
-             status = ?, genre = ?, updated_at = datetime('now')
-         WHERE id = ?`
-      ).run(title, slug, author, description, coverUrl, status, genre, existing.id);
+      await db.execute({
+        sql: `UPDATE stories
+              SET title = ?, slug = ?, author = ?, description = ?, cover_url = ?,
+                  status = ?, genre = ?, updated_at = datetime('now')
+              WHERE id = ?`,
+        args: [title, slug, author, description, coverUrl, status, genre, existing.id]
+      });
 
-      const updated = db.prepare('SELECT * FROM stories WHERE id = ?').get(existing.id);
-      return res.json({ story: updated });
+      const updatedResult = await db.execute({
+        sql: 'SELECT * FROM stories WHERE id = ?',
+        args: [existing.id]
+      });
+      return res.json({ story: updatedResult.rows[0] });
     } catch (error) {
       return next(error);
     }
   });
 
-  router.delete('/:id', requireAuth, requireAdmin, (req, res, next) => {
+  router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     try {
       const storyId = Number.parseInt(req.params.id, 10);
       const result = Number.isInteger(storyId)
-        ? db.prepare('DELETE FROM stories WHERE id = ?').run(storyId)
-        : { changes: 0 };
+        ? await db.execute({ sql: 'DELETE FROM stories WHERE id = ?', args: [storyId] })
+        : { rowsAffected: 0 };
 
-      if (result.changes === 0) {
+      if (result.rowsAffected === 0) {
         throw new AppError(404, 'Story not found');
       }
 
@@ -301,9 +337,9 @@ export function createStoriesRouter(db) {
     }
   });
 
-  router.post('/:storyId/chapters', requireAuth, requireAdmin, (req, res, next) => {
+  router.post('/:storyId/chapters', requireAuth, requireAdmin, async (req, res, next) => {
     try {
-      const story = findStoryByIdentifier(db, req.params.storyId);
+      const story = await findStoryByIdentifier(db, req.params.storyId);
       if (!story) {
         throw new AppError(404, 'Story not found');
       }
@@ -319,19 +355,30 @@ export function createStoriesRouter(db) {
         throw new AppError(400, 'Chapter title and content are required');
       }
 
-      const insertChapter = db.transaction(() => {
-        const result = db
-          .prepare(
-            `INSERT INTO chapters (story_id, chapter_number, title, content)
-             VALUES (?, ?, ?, ?)`
-          )
-          .run(story.id, chapterNumber, title, content);
+      const tx = await db.transaction('write');
+      let chapter;
+      try {
+        const result = await tx.execute({
+          sql: `INSERT INTO chapters (story_id, chapter_number, title, content)
+                VALUES (?, ?, ?, ?)`,
+          args: [story.id, chapterNumber, title, content]
+        });
 
-        db.prepare("UPDATE stories SET updated_at = datetime('now') WHERE id = ?").run(story.id);
-        return db.prepare('SELECT * FROM chapters WHERE id = ?').get(result.lastInsertRowid);
-      });
+        await tx.execute({
+          sql: "UPDATE stories SET updated_at = datetime('now') WHERE id = ?",
+          args: [story.id]
+        });
 
-      const chapter = insertChapter();
+        const chapterResult = await tx.execute({
+          sql: 'SELECT * FROM chapters WHERE id = ?',
+          args: [Number(result.lastInsertRowid)]
+        });
+        chapter = chapterResult.rows[0];
+        await tx.commit();
+      } finally {
+        tx.close();
+      }
+
       return res.status(201).json({ chapter });
     } catch (error) {
       return next(error);

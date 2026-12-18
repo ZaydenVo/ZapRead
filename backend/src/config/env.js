@@ -12,6 +12,8 @@ export const config = {
   dbPath: process.env.DB_PATH
     ? path.resolve(backendRoot, process.env.DB_PATH)
     : path.join(backendRoot, 'data', 'zapread.db'),
+  tursoDatabaseUrl: process.env.TURSO_DATABASE_URL?.trim() || '',
+  tursoAuthToken: process.env.TURSO_AUTH_TOKEN?.trim() || '',
   jwtSecret: process.env.JWT_SECRET || 'zapread-fallback-secret',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d'
 };

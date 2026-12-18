@@ -1,5 +1,5 @@
-export function initializeSchema(db) {
-  db.exec(`
+export async function initializeSchema(db) {
+  await db.executeMultiple(`
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS stories (

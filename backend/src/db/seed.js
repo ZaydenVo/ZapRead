@@ -2,7 +2,6 @@ import bcrypt from 'bcrypt';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDatabase } from './database.js';
-import { config } from '../config/env.js';
 import { slugify } from '../utils/slugify.js';
 
 const SAMPLE_STORIES = [
@@ -157,74 +156,79 @@ const SAMPLE_STORIES = [
 export async function seedDatabase(db) {
   const adminPasswordHash = await bcrypt.hash('admin123', 10);
 
-  const existingAdmin = db
-    .prepare('SELECT id FROM users WHERE username = ? OR email = ?')
-    .get('admin', 'admin@zapread.local');
+  const existingAdminResult = await db.execute({
+    sql: 'SELECT id FROM users WHERE username = ? OR email = ?',
+    args: ['admin', 'admin@zapread.local']
+  });
 
-  if (!existingAdmin) {
-    db.prepare(
-      "INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, 'admin')"
-    ).run('admin', 'admin@zapread.local', adminPasswordHash);
+  if (existingAdminResult.rows.length === 0) {
+    await db.execute({
+      sql: "INSERT INTO users (username, email, password_hash, role) VALUES (?, ?, ?, 'admin')",
+      args: ['admin', 'admin@zapread.local', adminPasswordHash]
+    });
   }
 
-  const insertStory = db.prepare(`
-    INSERT INTO stories (title, slug, author, description, cover_url, status, genre, views)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertChapter = db.prepare(`
-    INSERT INTO chapters (story_id, chapter_number, title, content)
-    VALUES (?, ?, ?, ?)
-  `);
-
-  const findStoryBySlug = db.prepare('SELECT id FROM stories WHERE slug = ?');
-
-  const seedTransaction = db.transaction(() => {
+  const tx = await db.transaction('write');
+  try {
     for (const storyData of SAMPLE_STORIES) {
       const slug = slugify(storyData.title);
-      const existingStory = findStoryBySlug.get(slug);
-      if (existingStory) {
+      const existingStoryResult = await tx.execute({
+        sql: 'SELECT id FROM stories WHERE slug = ?',
+        args: [slug]
+      });
+      if (existingStoryResult.rows.length > 0) {
         continue;
       }
 
-      const storyResult = insertStory.run(
-        storyData.title,
-        slug,
-        storyData.author,
-        storyData.description,
-        storyData.cover_url,
-        storyData.status,
-        storyData.genre,
-        storyData.views
-      );
+      const storyResult = await tx.execute({
+        sql: `INSERT INTO stories (title, slug, author, description, cover_url, status, genre, views)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          storyData.title,
+          slug,
+          storyData.author,
+          storyData.description,
+          storyData.cover_url,
+          storyData.status,
+          storyData.genre,
+          storyData.views
+        ]
+      });
+
+      const storyId = Number(storyResult.lastInsertRowid);
 
       for (const chapterData of storyData.chapters) {
-        insertChapter.run(
-          storyResult.lastInsertRowid,
-          chapterData.chapter_number,
-          chapterData.title,
-          chapterData.content
-        );
+        await tx.execute({
+          sql: `INSERT INTO chapters (story_id, chapter_number, title, content)
+                VALUES (?, ?, ?, ?)`,
+          args: [
+            storyId,
+            chapterData.chapter_number,
+            chapterData.title,
+            chapterData.content
+          ]
+        });
       }
     }
-  });
 
-  seedTransaction();
+    await tx.commit();
+  } finally {
+    tx.close();
+  }
 }
 
 const currentFilePath = path.resolve(fileURLToPath(import.meta.url));
 const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
 
 if (currentFilePath === invokedPath) {
-  const db = createDatabase(config.dbPath);
-  seedDatabase(db)
-    .then(() => {
-      console.log('Seed completed successfully');
-      db.close();
-    })
-    .catch((err) => {
-      console.error('Seed failed:', err);
-      db.close();
-      process.exit(1);
-    });
+  const db = await createDatabase();
+  try {
+    await seedDatabase(db);
+    console.log('Seed completed successfully');
+  } catch (err) {
+    console.error('Seed failed:', err);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
 }

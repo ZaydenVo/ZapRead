@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
-import { createDatabase } from '../src/db/database.js';
+import { createDatabase, resolveClientConfig } from '../src/db/database.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
 
 async function setupTestContext() {
-  const db = createDatabase(':memory:');
+  const db = await createDatabase(':memory:');
   await seedDatabase(db);
   const app = createApp(db);
   return { db, app };
@@ -17,8 +17,8 @@ test('Seeded data and public story/chapter reading APIs work without login', asy
 
   try {
     await seedDatabase(db);
-    const storyCountRow = db.prepare('SELECT COUNT(*) AS count FROM stories').get();
-    assert.equal(storyCountRow.count, 3);
+    const storyCountResult = await db.execute('SELECT COUNT(*) AS count FROM stories');
+    assert.equal(storyCountResult.rows[0].count, 3);
 
     const listRes = await request(app).get('/api/stories');
     assert.equal(listRes.status, 200);
@@ -85,8 +85,11 @@ test('Authentication endpoints register, login, and verify current user', async 
     assert.equal(registerRes.body.user.role, 'user');
     assert.equal(registerRes.body.user.password_hash, undefined);
 
-    const storedUser = db.prepare('SELECT password_hash FROM users WHERE username = ?').get('reader1');
-    assert.notEqual(storedUser.password_hash, 'password123');
+    const storedUserResult = await db.execute({
+      sql: 'SELECT password_hash FROM users WHERE username = ?',
+      args: ['reader1']
+    });
+    assert.notEqual(storedUserResult.rows[0].password_hash, 'password123');
 
     const duplicateRes = await request(app).post('/api/auth/register').send({
       username: 'reader1',
@@ -287,6 +290,61 @@ test('Authenticated user bookmarks and reading history work properly', async () 
       .delete('/api/bookmarks/1')
       .set('Authorization', `Bearer ${token}`);
     assert.equal(deleteBookmarkRes.status, 200);
+  } finally {
+    db.close();
+  }
+});
+
+test('Database config uses Turso when configured and falls back to local file:${DB_PATH}', () => {
+  const tursoConfig = resolveClientConfig(undefined, {
+    tursoDatabaseUrl: 'libsql://example.turso.io',
+    tursoAuthToken: 'secret-token',
+    dbPath: 'D:\\MyProjects\\ZapRead\\backend\\data\\zapread.db'
+  });
+  assert.deepEqual(tursoConfig, {
+    url: 'libsql://example.turso.io',
+    authToken: 'secret-token'
+  });
+
+  const localConfig = resolveClientConfig(undefined, {
+    tursoDatabaseUrl: '',
+    tursoAuthToken: '',
+    dbPath: 'D:\\MyProjects\\ZapRead\\backend\\data\\zapread.db'
+  });
+  assert.deepEqual(localConfig, {
+    url: 'file:D:\\MyProjects\\ZapRead\\backend\\data\\zapread.db'
+  });
+});
+
+test('Constraint errors return expected 409 and 400 status codes with @libsql/client', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    const adminRes = await request(app).post('/api/auth/login').send({
+      email: 'admin@zapread.local',
+      password: 'admin123'
+    });
+    const adminToken = adminRes.body.token;
+
+    const duplicateChapterRes = await request(app)
+      .post('/api/stories/1/chapters')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        chapter_number: 1,
+        title: 'Duplicate Chapter',
+        content: 'Should trigger unique constraint'
+      });
+    assert.equal(duplicateChapterRes.status, 409);
+
+    const duplicateSlugRes = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: 'Another Title',
+        author: 'Author',
+        slug: 'hanh-trinh-ve-phuong-dong'
+      });
+    assert.equal(duplicateSlugRes.status, 409);
   } finally {
     db.close();
   }

@@ -9,16 +9,27 @@ export function notFoundHandler(_req, res) {
   res.status(404).json({ error: 'Route not found' });
 }
 
+function isConstraintError(err, specificCode, messagePattern) {
+  return (
+    err?.code === specificCode ||
+    err?.extendedCode === specificCode ||
+    (err?.code === 'SQLITE_CONSTRAINT' && messagePattern.test(err?.message || ''))
+  );
+}
+
 export function errorHandler(err, _req, res, _next) {
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({ error: err.message });
   }
 
-  if (err?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+  if (isConstraintError(err, 'SQLITE_CONSTRAINT_UNIQUE', /UNIQUE constraint failed/i)) {
     return res.status(409).json({ error: 'Resource already exists' });
   }
 
-  if (err?.code === 'SQLITE_CONSTRAINT_CHECK' || err?.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+  if (
+    isConstraintError(err, 'SQLITE_CONSTRAINT_CHECK', /CHECK constraint failed/i) ||
+    isConstraintError(err, 'SQLITE_CONSTRAINT_FOREIGNKEY', /FOREIGN KEY constraint failed/i)
+  ) {
     return res.status(400).json({ error: 'Invalid data constraint' });
   }
 

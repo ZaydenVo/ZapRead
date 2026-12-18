@@ -2,7 +2,7 @@ import { config } from './config/env.js';
 import { createDatabase } from './db/database.js';
 import { createApp } from './app.js';
 
-const db = createDatabase(config.dbPath);
+const db = await createDatabase();
 const app = createApp(db);
 
 app.listen(config.port, () => {
