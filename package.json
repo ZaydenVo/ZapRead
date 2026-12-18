@@ -1,0 +1,15 @@
+{
+  "name": "zapread",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=backend run dev",
+    "start:backend": "npm --workspace=backend start",
+    "seed": "npm --workspace=backend run seed",
+    "test:backend": "npm --workspace=backend test"
+  }
+}

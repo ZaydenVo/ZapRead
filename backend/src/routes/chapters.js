@@ -1,0 +1,111 @@
+import { Router } from 'express';
+import { authenticate, optionalAuthenticate, requireAdmin } from '../middleware/auth.js';
+import { AppError } from '../middleware/errorHandler.js';
+import { getChapterNavigation, recordChapterRead } from './stories.js';
+
+export function createChaptersRouter(db) {
+  const router = Router();
+  const requireAuth = authenticate(db);
+  const optionalAuth = optionalAuthenticate(db);
+
+  router.get('/:id', optionalAuth, (req, res, next) => {
+    try {
+      const chapterId = Number.parseInt(req.params.id, 10);
+      const chapter = Number.isInteger(chapterId)
+        ? db.prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId)
+        : null;
+
+      if (!chapter) {
+        throw new AppError(404, 'Chapter not found');
+      }
+
+      const story = db
+        .prepare('SELECT id, title, slug, author FROM stories WHERE id = ?')
+        .get(chapter.story_id);
+
+      recordChapterRead(db, req.user, story.id, chapter.id);
+      const { prevChapter, nextChapter } = getChapterNavigation(db, story.id, chapter.chapter_number);
+
+      return res.json({
+        story,
+        chapter,
+        prevChapter,
+        nextChapter
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.put('/:id', requireAuth, requireAdmin, (req, res, next) => {
+    try {
+      const chapterId = Number.parseInt(req.params.id, 10);
+      const existing = Number.isInteger(chapterId)
+        ? db.prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId)
+        : null;
+
+      if (!existing) {
+        throw new AppError(404, 'Chapter not found');
+      }
+
+      const chapterNumber = req.body.chapter_number !== undefined
+        ? Number.parseInt(req.body.chapter_number, 10)
+        : existing.chapter_number;
+      const title = req.body.title !== undefined ? String(req.body.title).trim() : existing.title;
+      const content = req.body.content !== undefined ? String(req.body.content).trim() : existing.content;
+
+      if (!Number.isInteger(chapterNumber) || chapterNumber < 1) {
+        throw new AppError(400, 'Chapter number must be a positive integer');
+      }
+      if (!title || !content) {
+        throw new AppError(400, 'Chapter title and content are required');
+      }
+
+      const updateChapter = db.transaction(() => {
+        db.prepare(
+          `UPDATE chapters
+           SET chapter_number = ?, title = ?, content = ?
+           WHERE id = ?`
+        ).run(chapterNumber, title, content, existing.id);
+
+        db.prepare("UPDATE stories SET updated_at = datetime('now') WHERE id = ?").run(
+          existing.story_id
+        );
+
+        return db.prepare('SELECT * FROM chapters WHERE id = ?').get(existing.id);
+      });
+
+      const chapter = updateChapter();
+      return res.json({ chapter });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.delete('/:id', requireAuth, requireAdmin, (req, res, next) => {
+    try {
+      const chapterId = Number.parseInt(req.params.id, 10);
+      const existing = Number.isInteger(chapterId)
+        ? db.prepare('SELECT id, story_id FROM chapters WHERE id = ?').get(chapterId)
+        : null;
+
+      if (!existing) {
+        throw new AppError(404, 'Chapter not found');
+      }
+
+      const deleteChapter = db.transaction(() => {
+        db.prepare('DELETE FROM chapters WHERE id = ?').run(existing.id);
+        db.prepare("UPDATE stories SET updated_at = datetime('now') WHERE id = ?").run(
+          existing.story_id
+        );
+      });
+
+      deleteChapter();
+      return res.json({ message: 'Chapter deleted successfully' });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}

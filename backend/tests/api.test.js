@@ -1,0 +1,293 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import { createDatabase } from '../src/db/database.js';
+import { seedDatabase } from '../src/db/seed.js';
+import { createApp } from '../src/app.js';
+
+async function setupTestContext() {
+  const db = createDatabase(':memory:');
+  await seedDatabase(db);
+  const app = createApp(db);
+  return { db, app };
+}
+
+test('Seeded data and public story/chapter reading APIs work without login', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    await seedDatabase(db);
+    const storyCountRow = db.prepare('SELECT COUNT(*) AS count FROM stories').get();
+    assert.equal(storyCountRow.count, 3);
+
+    const listRes = await request(app).get('/api/stories');
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.data.length, 3);
+    assert.equal(listRes.body.pagination.total, 3);
+
+    const searchRes = await request(app).get('/api/stories').query({ search: 'Phương Đông' });
+    assert.equal(searchRes.status, 200);
+    assert.equal(searchRes.body.data.length, 1);
+    assert.equal(searchRes.body.data[0].title, 'Hành Trình Về Phương Đông');
+
+    const genreRes = await request(app).get('/api/stories').query({ genre: 'Ngôn Tình' });
+    assert.equal(genreRes.status, 200);
+    assert.equal(genreRes.body.data.length, 1);
+    assert.equal(genreRes.body.data[0].status, 'completed');
+
+    const statusRes = await request(app).get('/api/stories').query({ status: 'ongoing' });
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.body.data.length, 2);
+
+    const detailRes = await request(app).get('/api/stories/hanh-trinh-ve-phuong-dong');
+    assert.equal(detailRes.status, 200);
+    assert.equal(detailRes.body.story.chapters.length, 4);
+    assert.equal(detailRes.body.story.chapters[0].content, undefined);
+
+    const initialViews = detailRes.body.story.views;
+
+    const ch1Res = await request(app).get('/api/stories/hanh-trinh-ve-phuong-dong/chapters/1');
+    assert.equal(ch1Res.status, 200);
+    assert.equal(ch1Res.body.chapter.chapter_number, 1);
+    assert.ok(ch1Res.body.chapter.content.length > 200);
+    assert.equal(ch1Res.body.prevChapter, null);
+    assert.equal(ch1Res.body.nextChapter.chapter_number, 2);
+
+    const ch2Res = await request(app).get('/api/stories/hanh-trinh-ve-phuong-dong/chapters/2');
+    assert.equal(ch2Res.status, 200);
+    assert.equal(ch2Res.body.prevChapter.chapter_number, 1);
+    assert.equal(ch2Res.body.nextChapter.chapter_number, 3);
+
+    const chByIdRes = await request(app).get(`/api/chapters/${ch2Res.body.chapter.id}`);
+    assert.equal(chByIdRes.status, 200);
+    assert.equal(chByIdRes.body.chapter.id, ch2Res.body.chapter.id);
+
+    const afterDetailRes = await request(app).get('/api/stories/hanh-trinh-ve-phuong-dong');
+    assert.equal(afterDetailRes.body.story.views, initialViews + 3);
+  } finally {
+    db.close();
+  }
+});
+
+test('Authentication endpoints register, login, and verify current user', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    const registerRes = await request(app).post('/api/auth/register').send({
+      username: 'reader1',
+      email: 'reader1@example.com',
+      password: 'password123',
+      role: 'admin'
+    });
+
+    assert.equal(registerRes.status, 201);
+    assert.ok(registerRes.body.token);
+    assert.equal(registerRes.body.user.role, 'user');
+    assert.equal(registerRes.body.user.password_hash, undefined);
+
+    const storedUser = db.prepare('SELECT password_hash FROM users WHERE username = ?').get('reader1');
+    assert.notEqual(storedUser.password_hash, 'password123');
+
+    const duplicateRes = await request(app).post('/api/auth/register').send({
+      username: 'reader1',
+      email: 'other@example.com',
+      password: 'password123'
+    });
+    assert.equal(duplicateRes.status, 409);
+
+    const loginRes = await request(app).post('/api/auth/login').send({
+      email: 'reader1@example.com',
+      password: 'password123'
+    });
+    assert.equal(loginRes.status, 200);
+    assert.ok(loginRes.body.token);
+    assert.equal(loginRes.body.user.username, 'reader1');
+
+    const badLoginRes = await request(app).post('/api/auth/login').send({
+      email: 'reader1@example.com',
+      password: 'wrongpassword'
+    });
+    assert.equal(badLoginRes.status, 401);
+
+    const unauthMeRes = await request(app).get('/api/auth/me');
+    assert.equal(unauthMeRes.status, 401);
+
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${loginRes.body.token}`);
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.body.user.email, 'reader1@example.com');
+    assert.equal(meRes.body.user.role, 'user');
+
+    const adminLoginRes = await request(app).post('/api/auth/login').send({
+      identifier: 'admin',
+      password: 'admin123'
+    });
+    assert.equal(adminLoginRes.status, 200);
+    assert.equal(adminLoginRes.body.user.role, 'admin');
+  } finally {
+    db.close();
+  }
+});
+
+test('Role-based authorization blocks non-admins and allows admin CRUD on stories and chapters', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    const userRes = await request(app).post('/api/auth/register').send({
+      username: 'normaluser',
+      email: 'user@example.com',
+      password: 'password123'
+    });
+    const userToken = userRes.body.token;
+
+    const adminRes = await request(app).post('/api/auth/login').send({
+      email: 'admin@zapread.local',
+      password: 'admin123'
+    });
+    const adminToken = adminRes.body.token;
+
+    const unauthCreate = await request(app).post('/api/stories').send({
+      title: 'Unauthorized Story',
+      author: 'Nobody'
+    });
+    assert.equal(unauthCreate.status, 401);
+
+    const userCreate = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        title: 'User Story',
+        author: 'Normal User'
+      });
+    assert.equal(userCreate.status, 403);
+
+    const userUpdateStory = await request(app)
+      .put('/api/stories/1')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ title: 'Hacked' });
+    assert.equal(userUpdateStory.status, 403);
+
+    const userDeleteStory = await request(app)
+      .delete('/api/stories/1')
+      .set('Authorization', `Bearer ${userToken}`);
+    assert.equal(userDeleteStory.status, 403);
+
+    const userAddChapter = await request(app)
+      .post('/api/stories/1/chapters')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ chapter_number: 99, title: 'Hack', content: 'Blocked' });
+    assert.equal(userAddChapter.status, 403);
+
+    const userUpdateChapter = await request(app)
+      .put('/api/chapters/1')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ title: 'Hack' });
+    assert.equal(userUpdateChapter.status, 403);
+
+    const userDeleteChapter = await request(app)
+      .delete('/api/chapters/1')
+      .set('Authorization', `Bearer ${userToken}`);
+    assert.equal(userDeleteChapter.status, 403);
+
+    const adminCreateStory = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: 'Đảo Kho Báu Huyền Bí',
+        author: 'Hải Đăng',
+        genre: 'Phiêu Lưu',
+        status: 'ongoing',
+        description: 'Cuộc phiêu lưu trên biển lớn.'
+      });
+    assert.equal(adminCreateStory.status, 201);
+    const createdStory = adminCreateStory.body.story;
+    assert.equal(createdStory.slug, 'dao-kho-bau-huyen-bi');
+
+    const adminUpdateStory = await request(app)
+      .put(`/api/stories/${createdStory.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'completed' });
+    assert.equal(adminUpdateStory.status, 200);
+    assert.equal(adminUpdateStory.body.story.status, 'completed');
+
+    const adminCreateChapter = await request(app)
+      .post(`/api/stories/${createdStory.id}/chapters`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        chapter_number: 1,
+        title: 'Ra Khơi',
+        content: 'Con tàu nhổ neo lúc bình minh.'
+      });
+    assert.equal(adminCreateChapter.status, 201);
+    const createdChapter = adminCreateChapter.body.chapter;
+
+    const adminUpdateChapter = await request(app)
+      .put(`/api/chapters/${createdChapter.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: 'Ra Khơi Lúc Bình Minh',
+        content: 'Con tàu gỗ nhổ neo tiến ra đại dương.'
+      });
+    assert.equal(adminUpdateChapter.status, 200);
+    assert.equal(adminUpdateChapter.body.chapter.title, 'Ra Khơi Lúc Bình Minh');
+
+    const adminDeleteChapter = await request(app)
+      .delete(`/api/chapters/${createdChapter.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(adminDeleteChapter.status, 200);
+
+    const adminDeleteStory = await request(app)
+      .delete(`/api/stories/${createdStory.id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(adminDeleteStory.status, 200);
+
+    const deletedStoryRes = await request(app).get(`/api/stories/${createdStory.id}`);
+    assert.equal(deletedStoryRes.status, 404);
+  } finally {
+    db.close();
+  }
+});
+
+test('Authenticated user bookmarks and reading history work properly', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    const userRes = await request(app).post('/api/auth/register').send({
+      username: 'booklover',
+      email: 'lover@example.com',
+      password: 'password123'
+    });
+    const token = userRes.body.token;
+
+    const addBookmarkRes = await request(app)
+      .post('/api/bookmarks/1')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(addBookmarkRes.status, 201);
+
+    const listBookmarksRes = await request(app)
+      .get('/api/bookmarks')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(listBookmarksRes.status, 200);
+    assert.equal(listBookmarksRes.body.data.length, 1);
+
+    const readChapterRes = await request(app)
+      .get('/api/stories/1/chapters/2')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(readChapterRes.status, 200);
+
+    const historyRes = await request(app)
+      .get('/api/reading-history')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(historyRes.status, 200);
+    assert.equal(historyRes.body.data.length, 1);
+    assert.equal(historyRes.body.data[0].chapter_number, 2);
+
+    const deleteBookmarkRes = await request(app)
+      .delete('/api/bookmarks/1')
+      .set('Authorization', `Bearer ${token}`);
+    assert.equal(deleteBookmarkRes.status, 200);
+  } finally {
+    db.close();
+  }
+});
