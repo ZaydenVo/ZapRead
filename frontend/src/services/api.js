@@ -1,4 +1,5 @@
 const TOKEN_KEY = 'zapread_token';
+const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY);
@@ -27,7 +28,7 @@ export async function apiRequest(path, options = {}) {
     requestHeaders.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`/api${path}`, {
+  const response = await fetch(`${API_BASE}${path}`, {
     method,
     headers: requestHeaders,
     body: body !== undefined ? JSON.stringify(body) : undefined
