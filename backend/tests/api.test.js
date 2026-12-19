@@ -472,3 +472,73 @@ test('Story APIs accept, persist, clear, and return cover_url via POST, PUT, PAT
     db.close();
   }
 });
+
+test('Multi-genre normalization and case-insensitive filtering work on POST, PUT, PATCH, and GET', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    const adminRes = await request(app).post('/api/auth/login').send({
+      email: 'admin@zapread.local',
+      password: 'admin123'
+    });
+    const adminToken = adminRes.body.token;
+
+    const createdRes = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: 'Truyện Đa Thể Loại',
+        author: 'Tác Giả C',
+        genre: '  Huyền Huyễn , Tiên Hiệp, , huyền huyễn , Đam Mỹ,  '
+      });
+    assert.equal(createdRes.status, 201);
+    assert.equal(createdRes.body.story.genre, 'Huyền Huyễn, Tiên Hiệp, Đam Mỹ');
+
+    const storyId = createdRes.body.story.id;
+
+    const filterUpperRes = await request(app)
+      .get('/api/stories')
+      .query({ genre: 'TIÊN HIỆP' });
+    assert.equal(filterUpperRes.status, 200);
+    assert.ok(filterUpperRes.body.data.some((s) => s.id === storyId));
+    assert.ok(filterUpperRes.body.data.some((s) => s.slug === 'hanh-trinh-ve-phuong-dong'));
+    assert.equal(filterUpperRes.body.pagination.total, 2);
+
+    const filterUnicodeRes = await request(app)
+      .get('/api/stories')
+      .query({ genre: 'đam mỹ' });
+    assert.equal(filterUnicodeRes.status, 200);
+    assert.equal(filterUnicodeRes.body.data.length, 1);
+    assert.equal(filterUnicodeRes.body.data[0].id, storyId);
+
+    const partialRes = await request(app)
+      .get('/api/stories')
+      .query({ genre: 'Huyền' });
+    assert.equal(partialRes.status, 200);
+    assert.equal(partialRes.body.data.length, 0);
+
+    const pagedRes = await request(app)
+      .get('/api/stories')
+      .query({ genre: 'tiên hiệp', page: 2, limit: 1 });
+    assert.equal(pagedRes.status, 200);
+    assert.equal(pagedRes.body.data.length, 1);
+    assert.equal(pagedRes.body.pagination.total, 2);
+    assert.equal(pagedRes.body.pagination.totalPages, 2);
+
+    const putRes = await request(app)
+      .put(`/api/stories/${storyId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ genre: ' Sci-Fi, , Fantasy , sci-fi ' });
+    assert.equal(putRes.status, 200);
+    assert.equal(putRes.body.story.genre, 'Sci-Fi, Fantasy');
+
+    const legacyUpdateRes = await request(app)
+      .put(`/api/stories/${storyId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ genre: null });
+    assert.equal(legacyUpdateRes.status, 200);
+    assert.equal(legacyUpdateRes.body.story.genre, '');
+  } finally {
+    db.close();
+  }
+});

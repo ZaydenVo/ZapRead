@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate, optionalAuthenticate, requireAdmin } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { slugify } from '../utils/slugify.js';
+import { normalizeGenre, parseGenres } from '../utils/genre.js';
 
 const VALID_STATUSES = new Set(['ongoing', 'completed', 'hiatus']);
 
@@ -124,16 +125,40 @@ export function createStoriesRouter(db) {
         conditions.push('LOWER(s.title) LIKE LOWER(?)');
         params.push(`%${search}%`);
       }
-      if (genre) {
-        conditions.push('LOWER(s.genre) = LOWER(?)');
-        params.push(genre);
-      }
       if (status) {
         conditions.push('s.status = ?');
         params.push(status);
       }
 
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+      if (genre) {
+        const targetGenre = genre.toLowerCase();
+        const storiesResult = await db.execute({
+          sql: `SELECT s.*, COUNT(c.id) AS chapter_count
+                FROM stories s
+                LEFT JOIN chapters c ON c.story_id = s.id
+                ${whereClause}
+                GROUP BY s.id
+                ORDER BY s.updated_at DESC, s.id DESC`,
+          args: params
+        });
+
+        const matchedStories = storiesResult.rows.filter((story) =>
+          parseGenres(story.genre).some((item) => item.toLowerCase() === targetGenre)
+        );
+        const total = matchedStories.length;
+
+        return res.json({
+          data: matchedStories.slice(offset, offset + limit),
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit) || 1
+          }
+        });
+      }
 
       const [totalResult, storiesResult] = await Promise.all([
         db.execute({
@@ -245,7 +270,7 @@ export function createStoriesRouter(db) {
       const author = typeof req.body.author === 'string' ? req.body.author.trim() : '';
       const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
       const coverUrl = normalizeCoverUrl(req.body.cover_url);
-      const genre = typeof req.body.genre === 'string' ? req.body.genre.trim() : '';
+      const genre = normalizeGenre(req.body.genre);
       const status = typeof req.body.status === 'string' ? req.body.status.trim() : 'ongoing';
       const customSlug = typeof req.body.slug === 'string' ? req.body.slug.trim() : '';
 
@@ -297,7 +322,7 @@ export function createStoriesRouter(db) {
       const coverUrl = req.body.cover_url !== undefined
         ? normalizeCoverUrl(req.body.cover_url)
         : existing.cover_url;
-      const genre = req.body.genre !== undefined ? String(req.body.genre).trim() : existing.genre;
+      const genre = req.body.genre !== undefined ? normalizeGenre(req.body.genre) : existing.genre;
       const status = req.body.status !== undefined ? String(req.body.status).trim() : existing.status;
 
       let slug = existing.slug;

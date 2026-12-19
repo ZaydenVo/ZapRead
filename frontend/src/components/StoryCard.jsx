@@ -2,9 +2,11 @@ import { Link } from 'react-router-dom';
 import { Eye, Layers } from 'lucide-react';
 import { StoryCover } from './StoryCover.jsx';
 import { StatusBadge } from './StatusBadge.jsx';
+import { parseGenres } from '../utils/genre.js';
 
 export function StoryCard({ story }) {
   const slugOrId = story.slug || story.id;
+  const genres = parseGenres(story.genre);
 
   return (
     <Link to={`/stories/${slugOrId}`} className="story-card">
@@ -20,7 +22,15 @@ export function StoryCard({ story }) {
         <p className="story-card-author">{story.author}</p>
 
         <div className="story-card-meta">
-          {story.genre && <span className="genre-tag">{story.genre}</span>}
+          {genres.length > 0 && (
+            <div className="genre-tag-list">
+              {genres.map((genre) => (
+                <span key={genre} className="genre-tag">
+                  {genre}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="story-card-stats">
             {story.chapter_count !== undefined && (
               <span title="Chapters">

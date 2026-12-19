@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useLibrary } from '../context/LibraryContext.jsx';
 import { StoryCover } from '../components/StoryCover.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { parseGenres } from '../utils/genre.js';
 
 export function LibraryPage() {
   const { isAuthenticated } = useAuth();
@@ -90,7 +91,11 @@ export function LibraryPage() {
                   <div className="library-bookmark-info">
                     <div className="detail-badges">
                       <StatusBadge status={story.status} />
-                      {story.genre && <span className="genre-tag">{story.genre}</span>}
+                      {parseGenres(story.genre).map((genre) => (
+                        <span key={genre} className="genre-tag">
+                          {genre}
+                        </span>
+                      ))}
                     </div>
                     <h3>{story.title}</h3>
                     <p className="story-card-author">{story.author}</p>

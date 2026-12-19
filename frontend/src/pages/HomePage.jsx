@@ -3,6 +3,7 @@ import { Search, X, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { storiesApi } from '../services/endpoints.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { StoryCard } from '../components/StoryCard.jsx';
+import { extractUniqueGenres } from '../utils/genre.js';
 
 export function HomePage() {
   const toast = useToast();
@@ -28,10 +29,7 @@ export function HomePage() {
     storiesApi
       .list({ limit: 100 })
       .then((res) => {
-        const uniqueGenres = Array.from(
-          new Set((res.data || []).map((item) => item.genre).filter(Boolean))
-        ).sort();
-        setGenres(uniqueGenres);
+        setGenres(extractUniqueGenres(res.data || []));
       })
       .catch(() => {});
   }, []);

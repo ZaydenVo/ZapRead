@@ -17,6 +17,7 @@ import { useLibrary } from '../context/LibraryContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { StoryCover } from '../components/StoryCover.jsx';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { parseGenres } from '../utils/genre.js';
 
 export function StoryDetailPage() {
   const { slug } = useParams();
@@ -152,7 +153,11 @@ export function StoryDetailPage() {
         <div className="detail-info">
           <div className="detail-badges">
             <StatusBadge status={story.status} />
-            {story.genre && <span className="genre-tag">{story.genre}</span>}
+            {parseGenres(story.genre).map((genre) => (
+              <span key={genre} className="genre-tag">
+                {genre}
+              </span>
+            ))}
           </div>
 
           <h1 className="detail-title">{story.title}</h1>

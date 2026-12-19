@@ -7,6 +7,7 @@ import { storiesApi } from '../services/endpoints.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { StoryCover } from '../components/StoryCover.jsx';
 import { ConfirmModal } from '../components/ConfirmModal.jsx';
+import { parseGenres } from '../utils/genre.js';
 
 const EMPTY_STORY_FORM = {
   title: '',
@@ -260,6 +261,8 @@ export function AdminPage() {
     }
   }
 
+  const parsedPreviewGenres = parseGenres(storyForm.genre);
+
   return (
     <div className="container page-content">
       <div className="page-header-row">
@@ -464,28 +467,40 @@ export function AdminPage() {
                 </label>
 
                 <label className="field">
-                  <span>Genre</span>
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="e.g. Fantasy, Romance"
-                    value={storyForm.genre}
-                    onChange={(e) => setStoryForm((p) => ({ ...p, genre: e.target.value }))}
-                  />
+                  <span>Status</span>
+                  <select
+                    className="select"
+                    value={storyForm.status}
+                    onChange={(e) => setStoryForm((p) => ({ ...p, status: e.target.value }))}
+                  >
+                    <option value="ongoing">Ongoing</option>
+                    <option value="completed">Completed</option>
+                    <option value="hiatus">Hiatus</option>
+                  </select>
                 </label>
               </div>
 
               <label className="field">
-                <span>Status</span>
-                <select
-                  className="select"
-                  value={storyForm.status}
-                  onChange={(e) => setStoryForm((p) => ({ ...p, status: e.target.value }))}
-                >
-                  <option value="ongoing">Ongoing</option>
-                  <option value="completed">Completed</option>
-                  <option value="hiatus">Hiatus</option>
-                </select>
+                <span>Genres</span>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="e.g. Fantasy, Romance, Action"
+                  value={storyForm.genre}
+                  onChange={(e) => setStoryForm((p) => ({ ...p, genre: e.target.value }))}
+                />
+                <span className="muted-text field-hint">
+                  Separate multiple genres with commas (,). Duplicates and extra spaces are removed automatically.
+                </span>
+                {parsedPreviewGenres.length > 0 && (
+                  <div className="genre-tag-list genre-preview-list" aria-label="Parsed genres preview">
+                    {parsedPreviewGenres.map((genre) => (
+                      <span key={genre} className="genre-tag">
+                        {genre}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </label>
 
               <div className="admin-cover-field">

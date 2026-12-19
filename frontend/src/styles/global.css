@@ -483,9 +483,19 @@ textarea {
 .story-card-meta {
   margin-top: auto;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+}
+
+.genre-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.genre-preview-list {
+  margin-top: 4px;
 }
 
 .genre-tag {
@@ -502,6 +512,7 @@ textarea {
   gap: 10px;
   font-size: 0.78rem;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .story-card-stats span {
@@ -603,6 +614,7 @@ textarea {
 
 .detail-badges {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
