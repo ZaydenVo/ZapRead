@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BookMarked } from 'lucide-react';
 
 const PALETTES = [
@@ -19,12 +19,17 @@ function pickPalette(title = '') {
 
 export function StoryCover({ coverUrl, title, genre, className = '' }) {
   const [imageFailed, setImageFailed] = useState(false);
+  const trimmedUrl = typeof coverUrl === 'string' ? coverUrl.trim() : '';
 
-  if (coverUrl && !imageFailed) {
+  useEffect(() => {
+    setImageFailed(false);
+  }, [trimmedUrl]);
+
+  if (trimmedUrl && !imageFailed) {
     return (
       <div className={`story-cover ${className}`}>
         <img
-          src={coverUrl}
+          src={trimmedUrl}
           alt={title}
           loading="lazy"
           onError={() => setImageFailed(true)}

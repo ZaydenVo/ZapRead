@@ -21,7 +21,7 @@ export function createChaptersRouter(db) {
       }
 
       const storyResult = await db.execute({
-        sql: 'SELECT id, title, slug, author FROM stories WHERE id = ?',
+        sql: 'SELECT id, title, slug, author, cover_url FROM stories WHERE id = ?',
         args: [chapter.story_id]
       });
       const story = storyResult.rows[0];

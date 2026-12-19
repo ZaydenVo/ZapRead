@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import { createDatabase, resolveClientConfig } from '../src/db/database.js';
+import { initializeSchema } from '../src/db/schema.js';
 import { seedDatabase } from '../src/db/seed.js';
 import { createApp } from '../src/app.js';
 
@@ -345,6 +346,128 @@ test('Constraint errors return expected 409 and 400 status codes with @libsql/cl
         slug: 'hanh-trinh-ve-phuong-dong'
       });
     assert.equal(duplicateSlugRes.status, 409);
+  } finally {
+    db.close();
+  }
+});
+
+test('Safe migration adds missing cover_url column without losing existing stories', async () => {
+  const { createClient } = await import('@libsql/client');
+  const db = createClient({ url: ':memory:' });
+
+  try {
+    await db.executeMultiple(`
+      CREATE TABLE stories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        author TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'ongoing' CHECK (status IN ('ongoing', 'completed', 'hiatus')),
+        genre TEXT NOT NULL DEFAULT '',
+        views INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO stories (title, slug, author, genre)
+      VALUES ('Legacy Story', 'legacy-story', 'Old Author', 'Fantasy');
+    `);
+
+    await initializeSchema(db);
+    await initializeSchema(db);
+
+    const tableInfo = await db.execute('PRAGMA table_info(stories)');
+    assert.ok(tableInfo.rows.some((row) => row.name === 'cover_url'));
+
+    const rowsResult = await db.execute('SELECT * FROM stories WHERE slug = ?', ['legacy-story']);
+    assert.equal(rowsResult.rows.length, 1);
+    assert.equal(rowsResult.rows[0].title, 'Legacy Story');
+    assert.equal(rowsResult.rows[0].cover_url, null);
+  } finally {
+    db.close();
+  }
+});
+
+test('Story APIs accept, persist, clear, and return cover_url via POST, PUT, PATCH, and GET', async () => {
+  const { db, app } = await setupTestContext();
+
+  try {
+    const adminRes = await request(app).post('/api/auth/login').send({
+      email: 'admin@zapread.local',
+      password: 'admin123'
+    });
+    const adminToken = adminRes.body.token;
+
+    const createWithCover = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: 'Truyện Có Bìa',
+        author: 'Tác Giả A',
+        cover_url: '  https://cdn.example.com/cover-a.jpg  '
+      });
+    assert.equal(createWithCover.status, 201);
+    assert.equal(createWithCover.body.story.cover_url, 'https://cdn.example.com/cover-a.jpg');
+
+    const storyId = createWithCover.body.story.id;
+    const storySlug = createWithCover.body.story.slug;
+
+    const createEmptyCover = await request(app)
+      .post('/api/stories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        title: 'Truyện Không Bìa',
+        author: 'Tác Giả B',
+        cover_url: '   '
+      });
+    assert.equal(createEmptyCover.status, 201);
+    assert.equal(createEmptyCover.body.story.cover_url, null);
+
+    const patchPreserve = await request(app)
+      .patch(`/api/stories/${storyId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ genre: 'Kỳ Ảo' });
+    assert.equal(patchPreserve.status, 200);
+    assert.equal(patchPreserve.body.story.cover_url, 'https://cdn.example.com/cover-a.jpg');
+
+    const patchUpdate = await request(app)
+      .patch(`/api/stories/${storyId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cover_url: 'https://cdn.example.com/cover-b.jpg' });
+    assert.equal(patchUpdate.status, 200);
+    assert.equal(patchUpdate.body.story.cover_url, 'https://cdn.example.com/cover-b.jpg');
+
+    const listRes = await request(app).get('/api/stories');
+    assert.equal(listRes.status, 200);
+    const listed = listRes.body.data.find((s) => s.id === storyId);
+    assert.equal(listed.cover_url, 'https://cdn.example.com/cover-b.jpg');
+
+    const detailRes = await request(app).get(`/api/stories/${storySlug}`);
+    assert.equal(detailRes.status, 200);
+    assert.equal(detailRes.body.story.cover_url, 'https://cdn.example.com/cover-b.jpg');
+
+    const putNull = await request(app)
+      .put(`/api/stories/${storyId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cover_url: null });
+    assert.equal(putNull.status, 200);
+    assert.equal(putNull.body.story.cover_url, null);
+
+    const chapterCreate = await request(app)
+      .post(`/api/stories/${storyId}/chapters`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ chapter_number: 1, title: 'Mở Đầu', content: 'Nội dung chương 1.' });
+    assert.equal(chapterCreate.status, 201);
+
+    const chapterRes = await request(app).get(`/api/stories/${storySlug}/chapters/1`);
+    assert.equal(chapterRes.status, 200);
+    assert.equal(chapterRes.body.story.cover_url, null);
+
+    const invalidCover = await request(app)
+      .patch(`/api/stories/${storyId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ cover_url: 12345 });
+    assert.equal(invalidCover.status, 400);
   } finally {
     db.close();
   }

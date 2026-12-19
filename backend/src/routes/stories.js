@@ -5,6 +5,17 @@ import { slugify } from '../utils/slugify.js';
 
 const VALID_STATUSES = new Set(['ongoing', 'completed', 'hiatus']);
 
+function normalizeCoverUrl(value) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value !== 'string') {
+    throw new AppError(400, 'cover_url must be a string or null');
+  }
+  const trimmed = value.trim();
+  return trimmed || null;
+}
+
 export async function findStoryByIdentifier(db, idOrSlug) {
   if (/^\d+$/.test(String(idOrSlug))) {
     const result = await db.execute({
@@ -216,7 +227,8 @@ export function createStoriesRouter(db) {
           id: story.id,
           title: story.title,
           slug: story.slug,
-          author: story.author
+          author: story.author,
+          cover_url: story.cover_url ?? null
         },
         chapter,
         prevChapter,
@@ -232,7 +244,7 @@ export function createStoriesRouter(db) {
       const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
       const author = typeof req.body.author === 'string' ? req.body.author.trim() : '';
       const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
-      const coverUrl = typeof req.body.cover_url === 'string' ? req.body.cover_url.trim() : '';
+      const coverUrl = normalizeCoverUrl(req.body.cover_url);
       const genre = typeof req.body.genre === 'string' ? req.body.genre.trim() : '';
       const status = typeof req.body.status === 'string' ? req.body.status.trim() : 'ongoing';
       const customSlug = typeof req.body.slug === 'string' ? req.body.slug.trim() : '';
@@ -265,7 +277,7 @@ export function createStoriesRouter(db) {
     }
   });
 
-  router.put('/:id', requireAuth, requireAdmin, async (req, res, next) => {
+  const updateStoryHandler = async (req, res, next) => {
     try {
       const storyId = Number.parseInt(req.params.id, 10);
       const existingResult = Number.isInteger(storyId)
@@ -283,7 +295,7 @@ export function createStoriesRouter(db) {
         ? String(req.body.description).trim()
         : existing.description;
       const coverUrl = req.body.cover_url !== undefined
-        ? String(req.body.cover_url).trim()
+        ? normalizeCoverUrl(req.body.cover_url)
         : existing.cover_url;
       const genre = req.body.genre !== undefined ? String(req.body.genre).trim() : existing.genre;
       const status = req.body.status !== undefined ? String(req.body.status).trim() : existing.status;
@@ -318,7 +330,10 @@ export function createStoriesRouter(db) {
     } catch (error) {
       return next(error);
     }
-  });
+  };
+
+  router.put('/:id', requireAuth, requireAdmin, updateStoryHandler);
+  router.patch('/:id', requireAuth, requireAdmin, updateStoryHandler);
 
   router.delete('/:id', requireAuth, requireAdmin, async (req, res, next) => {
     try {

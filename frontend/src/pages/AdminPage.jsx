@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { storiesApi } from '../services/endpoints.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { StoryCover } from '../components/StoryCover.jsx';
 import { ConfirmModal } from '../components/ConfirmModal.jsx';
 
 const EMPTY_STORY_FORM = {
@@ -153,13 +154,18 @@ export function AdminPage() {
     if (isSavingStory) return;
     setIsSavingStory(true);
 
+    const payload = {
+      ...storyForm,
+      cover_url: storyForm.cover_url.trim() || null
+    };
+
     try {
       if (editingStoryId) {
-        const res = await storiesApi.updateStory(editingStoryId, storyForm);
+        const res = await storiesApi.updateStory(editingStoryId, payload);
         toast.success('Story updated');
         setSelectedStory(res.story);
       } else {
-        const res = await storiesApi.createStory(storyForm);
+        const res = await storiesApi.createStory(payload);
         toast.success('Story created');
         setSelectedStory(res.story);
       }
@@ -469,29 +475,38 @@ export function AdminPage() {
                 </label>
               </div>
 
-              <div className="form-row-2">
-                <label className="field">
-                  <span>Status</span>
-                  <select
-                    className="select"
-                    value={storyForm.status}
-                    onChange={(e) => setStoryForm((p) => ({ ...p, status: e.target.value }))}
-                  >
-                    <option value="ongoing">Ongoing</option>
-                    <option value="completed">Completed</option>
-                    <option value="hiatus">Hiatus</option>
-                  </select>
-                </label>
+              <label className="field">
+                <span>Status</span>
+                <select
+                  className="select"
+                  value={storyForm.status}
+                  onChange={(e) => setStoryForm((p) => ({ ...p, status: e.target.value }))}
+                >
+                  <option value="ongoing">Ongoing</option>
+                  <option value="completed">Completed</option>
+                  <option value="hiatus">Hiatus</option>
+                </select>
+              </label>
 
-                <label className="field">
-                  <span>Cover URL</span>
+              <div className="admin-cover-field">
+                <StoryCover
+                  coverUrl={storyForm.cover_url}
+                  title={storyForm.title || 'Story Cover'}
+                  genre={storyForm.genre}
+                  className="admin-cover-preview"
+                />
+                <label className="field admin-cover-input">
+                  <span>Cover Image URL</span>
                   <input
                     type="text"
                     className="input"
-                    placeholder="https://..."
+                    placeholder="https://example.com/cover.jpg"
                     value={storyForm.cover_url}
                     onChange={(e) => setStoryForm((p) => ({ ...p, cover_url: e.target.value }))}
                   />
+                  <span className="muted-text field-hint">
+                    Recommended 2:3 ratio. Leave blank to use the default gradient cover.
+                  </span>
                 </label>
               </div>
 

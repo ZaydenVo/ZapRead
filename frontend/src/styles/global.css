@@ -380,7 +380,7 @@ textarea {
 
 .story-card-media {
   position: relative;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 2 / 3;
   background: #10141e;
 }
 
@@ -528,7 +528,7 @@ textarea {
 }
 
 .skeleton-media {
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 2 / 3;
   background: #191f2e;
   margin-bottom: 12px;
 }
@@ -595,7 +595,7 @@ textarea {
 }
 
 .detail-cover-wrap {
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 2 / 3;
   border-radius: var(--radius);
   overflow: hidden;
   border: 1px solid var(--border);
@@ -659,6 +659,23 @@ textarea {
 .section-heading h2 {
   margin: 0;
   font-size: 1.15rem;
+}
+
+.chapters-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.chapter-search-wrap {
+  flex: 1 1 240px;
+}
+
+.chapter-sort-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .muted-text {
@@ -1159,7 +1176,8 @@ textarea {
 
 .library-cover {
   width: 64px;
-  height: 86px;
+  aspect-ratio: 2 / 3;
+  height: auto;
   border-radius: 8px;
   flex-shrink: 0;
 }
@@ -1217,7 +1235,8 @@ textarea {
 
 .history-cover {
   width: 52px;
-  height: 70px;
+  aspect-ratio: 2 / 3;
+  height: auto;
   border-radius: 6px;
   flex-shrink: 0;
 }
@@ -1425,6 +1444,54 @@ textarea {
   display: grid;
   grid-template-columns: 120px 1fr;
   gap: 12px;
+}
+
+.admin-cover-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.admin-cover-preview {
+  width: 84px;
+  aspect-ratio: 2 / 3;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.admin-cover-preview.story-cover-fallback {
+  padding: 10px;
+  gap: 4px;
+}
+
+.admin-cover-preview .cover-fallback-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.admin-cover-preview .cover-fallback-title {
+  font-size: 0.7rem;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.admin-cover-preview .cover-fallback-genre {
+  display: none;
+}
+
+.admin-cover-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-hint {
+  font-size: 0.78rem;
+  font-weight: 400;
 }
 
 .modal-actions {

@@ -8,7 +8,7 @@ export async function initializeSchema(db) {
       slug TEXT NOT NULL UNIQUE,
       author TEXT NOT NULL,
       description TEXT NOT NULL DEFAULT '',
-      cover_url TEXT NOT NULL DEFAULT '',
+      cover_url TEXT,
       status TEXT NOT NULL DEFAULT 'ongoing' CHECK (status IN ('ongoing', 'completed', 'hiatus')),
       genre TEXT NOT NULL DEFAULT '',
       views INTEGER NOT NULL DEFAULT 0,
@@ -61,4 +61,15 @@ export async function initializeSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_chapters_story_number ON chapters(story_id, chapter_number);
     CREATE INDEX IF NOT EXISTS idx_reading_history_user_updated ON reading_history(user_id, updated_at DESC);
   `);
+
+  await ensureStoriesColumns(db);
+}
+
+async function ensureStoriesColumns(db) {
+  const tableInfo = await db.execute('PRAGMA table_info(stories)');
+  const columnNames = new Set(tableInfo.rows.map((row) => row.name));
+
+  if (!columnNames.has('cover_url')) {
+    await db.execute('ALTER TABLE stories ADD COLUMN cover_url TEXT');
+  }
 }

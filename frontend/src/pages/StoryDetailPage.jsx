@@ -1,6 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Bookmark, BookOpen, Eye, Layers, User } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowUpDown,
+  Bookmark,
+  BookOpen,
+  Eye,
+  Layers,
+  Play,
+  Search,
+  User,
+  X
+} from 'lucide-react';
 import { storiesApi } from '../services/endpoints.js';
 import { useLibrary } from '../context/LibraryContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
@@ -14,6 +25,13 @@ export function StoryDetailPage() {
   const [story, setStory] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isBookmarking, setIsBookmarking] = useState(false);
+  const [chapterQuery, setChapterQuery] = useState('');
+  const [sortOrder, setSortOrder] = useState('asc');
+
+  useEffect(() => {
+    setChapterQuery('');
+    setSortOrder('asc');
+  }, [slug]);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,6 +73,41 @@ export function StoryDetailPage() {
     }
   }
 
+  const bookmarked = isBookmarked(story?.id);
+  const chapters = story?.chapters || [];
+  const lastRead = story ? history.find((item) => item.story_id === story.id) : null;
+  const firstChapter = useMemo(() => {
+    if (chapters.length === 0) return null;
+    return chapters.reduce((min, ch) => (ch.chapter_number < min.chapter_number ? ch : min), chapters[0]);
+  }, [chapters]);
+  const validLastRead =
+    lastRead && chapters.some((ch) => ch.chapter_number === lastRead.chapter_number)
+      ? lastRead
+      : null;
+
+  const filteredChapters = useMemo(() => {
+    const query = chapterQuery.trim().toLowerCase();
+    const list = query
+      ? chapters.filter((chapter) => {
+          const numText = String(chapter.chapter_number);
+          const titleText = String(chapter.title || '').toLowerCase();
+          return (
+            numText.includes(query) ||
+            titleText.includes(query) ||
+            `ch. ${numText}`.includes(query) ||
+            `chapter ${numText}`.includes(query)
+          );
+        })
+      : [...chapters];
+
+    list.sort((a, b) =>
+      sortOrder === 'asc'
+        ? a.chapter_number - b.chapter_number
+        : b.chapter_number - a.chapter_number
+    );
+    return list;
+  }, [chapters, chapterQuery, sortOrder]);
+
   if (isLoading) {
     return (
       <div className="container page-content">
@@ -78,11 +131,6 @@ export function StoryDetailPage() {
       </div>
     );
   }
-
-  const bookmarked = isBookmarked(story.id);
-  const chapters = story.chapters || [];
-  const lastRead = history.find((item) => item.story_id === story.id);
-  const startChapterNumber = lastRead?.chapter_number || chapters[0]?.chapter_number;
 
   return (
     <div className="container page-content">
@@ -129,18 +177,26 @@ export function StoryDetailPage() {
           </p>
 
           <div className="detail-actions">
-            {startChapterNumber ? (
-              <Link
-                to={`/stories/${story.slug}/chapters/${startChapterNumber}`}
-                className="btn btn-primary"
-              >
-                <BookOpen size={16} />
-                <span>
-                  {lastRead
-                    ? `Continue Chapter ${lastRead.chapter_number}`
-                    : 'Start Reading'}
-                </span>
-              </Link>
+            {firstChapter ? (
+              <>
+                {validLastRead && (
+                  <Link
+                    to={`/stories/${story.slug}/chapters/${validLastRead.chapter_number}`}
+                    className="btn btn-primary"
+                  >
+                    <BookOpen size={16} />
+                    <span>Continue Reading (Ch. {validLastRead.chapter_number})</span>
+                  </Link>
+                )}
+
+                <Link
+                  to={`/stories/${story.slug}/chapters/${firstChapter.chapter_number}`}
+                  className={`btn ${validLastRead ? 'btn-ghost' : 'btn-primary'}`}
+                >
+                  <Play size={16} />
+                  <span>Start Reading</span>
+                </Link>
+              </>
             ) : (
               <button type="button" className="btn btn-primary" disabled>
                 No Chapters Yet
@@ -163,17 +219,67 @@ export function StoryDetailPage() {
       <section className="chapters-section">
         <div className="section-heading">
           <h2>Table of Contents</h2>
-          <span className="muted-text">{chapters.length} chapters</span>
+          <span className="muted-text">
+            {chapterQuery.trim()
+              ? `${filteredChapters.length} of ${chapters.length} chapters`
+              : `${chapters.length} ${chapters.length === 1 ? 'chapter' : 'chapters'}`}
+          </span>
         </div>
+
+        {chapters.length > 0 && (
+          <div className="chapters-toolbar">
+            <div className="search-input-wrap chapter-search-wrap">
+              <Search size={16} className="search-icon" />
+              <input
+                type="text"
+                className="input search-input"
+                placeholder="Search chapter by number or title..."
+                value={chapterQuery}
+                onChange={(e) => setChapterQuery(e.target.value)}
+                aria-label="Search chapters"
+              />
+              {chapterQuery && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={() => setChapterQuery('')}
+                  aria-label="Clear chapter search"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm chapter-sort-btn"
+              onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+            >
+              <ArrowUpDown size={15} />
+              <span>{sortOrder === 'asc' ? 'Oldest first' : 'Newest first'}</span>
+            </button>
+          </div>
+        )}
 
         {chapters.length === 0 ? (
           <div className="empty-state compact">
             <p>No chapters have been published yet.</p>
           </div>
+        ) : filteredChapters.length === 0 ? (
+          <div className="empty-state compact">
+            <p>No chapters match "{chapterQuery.trim()}".</p>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setChapterQuery('')}
+            >
+              Clear Search
+            </button>
+          </div>
         ) : (
           <div className="chapter-list">
-            {chapters.map((chapter) => {
-              const isCurrent = lastRead?.chapter_number === chapter.chapter_number;
+            {filteredChapters.map((chapter) => {
+              const isCurrent = validLastRead?.chapter_number === chapter.chapter_number;
               return (
                 <Link
                   key={chapter.id}
