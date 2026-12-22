@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://zap-read.vercel.app/sitemap.xml
